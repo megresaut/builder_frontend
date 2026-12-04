@@ -24,8 +24,10 @@ import {
   MOCK_CHECKLIST_NODES,
 } from "@/data/inspection-checklist";
 import { DEFAULT_INSPECTION_TEMPLATES, ChecklistSectionTemplate } from "@/data/inspections";
-import html2canvas from "html2canvas";
-import { jsPDF } from "jspdf";
+import { buildReportGroups, downloadInspectionReportPdf } from "@/lib/inspectionReport";
+import { toast } from "sonner";
+import ShareInspectionReportModal from "@/components/ShareInspectionReportModal";
+import { Link2 } from "lucide-react";
 import {
   updateInspection,
   getInspection,
@@ -1165,170 +1167,42 @@ export default function InspectionDetail(props: InspectionDetailProps = {}) {
     }
   };
 
+  const [isExporting, setIsExporting] = useState(false);
+  const [isShareModalOpen, setIsShareModalOpen] = useState(false);
+  // Share links are minted by PMs/admins only (backend enforces the same).
+  const canShareReport = ["admin", "property_manager"].includes(localStorage.getItem("avm_role") || "");
   const handleExportInspection = async () => {
+    if (isExporting) return;
     const dueDate = inspectionDueDate instanceof Date
       ? inspectionDueDate.toLocaleDateString()
       : inspectionDueDate;
-
-    // Helper to convert Blob URL to Base64
-    const blobUrlToBase64 = async (blobUrl: string): Promise<string> => {
-      try {
-        const response = await fetch(blobUrl);
-        const blob = await response.blob();
-        return new Promise((resolve, reject) => {
-          const reader = new FileReader();
-          reader.onloadend = () => resolve(reader.result as string);
-          reader.onerror = reject;
-          reader.readAsDataURL(blob);
-        });
-      } catch (e) {
-        console.error("Error converting blob to base64", e);
-        return "";
-      }
-    };
-
-    // Pre-process photos to convert Blob URLs to Base64
-    const photosWithBase64 = await Promise.all(
-      photos.map(async (photo) => {
-        const base64 = await blobUrlToBase64(photo.fileRef);
-        return { ...photo, base64 };
-      })
-    );
-
-    // Create a temporary DOM element for the PDF content
-    const element = document.createElement("div");
-    element.style.width = "8.5in";
-    element.style.height = "auto";
-    element.style.margin = "0";
-    element.style.padding = "0.5in 0.75in";
-    element.style.fontFamily = "Arial, sans-serif";
-    element.style.color = "#333";
-    element.style.background = "#ffffff";
-    element.style.position = "absolute";
-    element.style.left = "-9999px";
-    element.style.top = "0";
-    element.style.boxSizing = "border-box";
-
-    // Build HTML content
-    let htmlContent = `
-      <h1 style="color: #303030; margin: 0 0 12px 0; font-size: 24px; line-height: 1.2;">Inspection Report</h1>
-      <div style="background-color: #f5f5f5; padding: 10px 12px; margin-bottom: 16px; border-radius: 4px;">
-        <div style="margin: 4px 0; font-size: 11px; line-height: 1.4;"><span style="font-weight: bold;">Property:</span> ${inspectionPropertyName || "Unknown"}</div>
-        <div style="margin: 4px 0; font-size: 11px; line-height: 1.4;"><span style="font-weight: bold;">Inspection Due Date:</span> ${dueDate}</div>
-        <div style="margin: 4px 0; font-size: 11px; line-height: 1.4;"><span style="font-weight: bold;">Field Manager:</span> ${inspection?.inspector?.name || "Unassigned"}</div>
-        ${inspectionCompletedAt ? `<div style="margin: 4px 0; font-size: 11px; line-height: 1.4;"><span style="font-weight: bold;">Completed At:</span> ${inspectionCompletedAt}</div>` : ""}
-      </div>
-    `;
-
-    if (photosWithBase64.length > 0) {
-      htmlContent += `<h2 style="color: #505050; margin: 12px 0 8px 0; font-size: 14px; font-weight: bold; page-break-after: avoid;">Photos (${photosWithBase64.length})</h2>`;
-
-      // Group photos by section
-      const photosBySection: Record<string, typeof photosWithBase64> = {};
-      photosWithBase64.forEach(photo => {
-        const sectionId = photo.sectionNodeId;
-        if (!photosBySection[sectionId]) {
-          photosBySection[sectionId] = [];
-        }
-        photosBySection[sectionId].push(photo);
-      });
-
-      // Render each section with its photos in a 4-column grid
-      Object.entries(photosBySection).forEach(([sectionId, sectionPhotos]) => {
-        const section = sections.find(s => s.id === sectionId);
-        htmlContent += `
-          <div style="margin-bottom: 16px;">
-            <div style="font-weight: bold; font-size: 12px; color: #0066cc; margin-bottom: 8px; background-color: #f0f4ff; padding: 4px 8px; border-radius: 3px; min-height: 20px; line-height: 1.4;">Section: ${section?.text || "Unknown"}</div>
-            <div style="display: grid; grid-template-columns: repeat(4, 1fr); gap: 8px; margin-bottom: 12px;">
-        `;
-
-        sectionPhotos.forEach(photo => {
-          htmlContent += `
-            <div style="display: flex; flex-direction: column; border: 1px solid #ddd; padding: 4px; border-radius: 3px; background: #fafafa; min-height: 0;">
-              <div style="flex: 1; display: flex; align-items: center; justify-content: center; min-height: 120px; margin-bottom: 4px; border-radius: 2px; overflow: hidden;">
-                ${photo.base64 ? `<img src="${photo.base64}" style="max-width: 100%; max-height: 100%; object-fit: contain;" />` : `<div style="padding: 8px; color: #999; font-size: 9px; text-align: center;">Image error</div>`}
-              </div>
-              ${photo.subsectionName ? `<div style="font-size: 7px; color: #0066cc; font-weight: bold; background-color: #f0f4ff; padding: 2px 4px; border-radius: 2px; margin-bottom: 2px; text-align: center; line-height: 1.2;">${photo.subsectionName}</div>` : ""}
-              <div style="font-size: 8px; color: #666; line-height: 1.2; text-align: center; margin-bottom: 4px;">📷 ${new Date(photo.uploadedAt).toLocaleString("en-US", { month: "short", day: "numeric", hour: "2-digit", minute: "2-digit" })}</div>
-              ${photoNotes[photo.id] ? `<div style="font-size: 9px; color: #333; font-weight: 500; margin-top: 0; padding: 4px 6px; border-top: 1px solid #e5e7eb; line-height: 1.3; white-space: normal; word-break: break-word; overflow: hidden; background-color: #f9fafb; border-radius: 4px; border: 1px solid #e5e7eb;">${photoNotes[photo.id]}</div>` : ""}
-            </div>
-          `;
-        });
-
-        htmlContent += `
-            </div>
-          </div>
-        `;
-      });
-    } else {
-      htmlContent += `<p style="color: #999; font-style: italic; font-size: 11px;">No photos uploaded for this inspection.</p>`;
-    }
-
-    element.innerHTML = htmlContent;
-    document.body.appendChild(element);
-
-    // Wait for images to load (now they are base64, but technically still async decoding)
-    const images = element.getElementsByTagName("img");
-    const imagePromises = Array.from(images).map((img) => {
-      if (img.complete) return Promise.resolve();
-      return new Promise((resolve) => {
-        img.onload = resolve;
-        img.onerror = resolve; // Continue even if image fails
-      });
-    });
-
+    setIsExporting(true);
     try {
-      await Promise.all(imagePromises);
-
-      const canvas = await html2canvas(element, {
-        scale: 4,
-        useCORS: true,
-        logging: false,
-        allowTaint: true,
-        backgroundColor: "#ffffff",
-        imageTimeout: 0,
-        onclone: (clonedDocument) => {
-          const clonedElement = clonedDocument.body.querySelector('div');
-          if (clonedElement) {
-            clonedElement.style.transform = 'scale(1)';
-          }
-        }
-      });
-
-      const imgData = canvas.toDataURL("image/png");
-      const pdf = new jsPDF({
-        orientation: "portrait",
-        unit: "mm",
-        format: "a4",
-      });
-
-      const pdfWidth = pdf.internal.pageSize.getWidth();
-      const pdfHeight = pdf.internal.pageSize.getHeight();
-      const imgWidth = pdfWidth;
-      const imgHeight = (canvas.height * imgWidth) / canvas.width;
-
-      let heightLeft = imgHeight;
-      let position = 0;
-
-      // Add first page
-      pdf.addImage(imgData, "PNG", 0, position, imgWidth, imgHeight);
-      heightLeft -= pdfHeight;
-
-      // Add subsequent pages if needed
-      while (heightLeft >= 0) {
-        position = heightLeft - imgHeight;
-        pdf.addPage();
-        pdf.addImage(imgData, "PNG", 0, position, imgWidth, imgHeight);
-        heightLeft -= pdfHeight;
-      }
-
-      const filename = `inspection-${new Date().toISOString().split("T")[0]}.pdf`;
-      pdf.save(filename);
+      const groups = buildReportGroups(
+        nodes.map((n) => ({ id: n.id, parentId: n.parentId, text: n.text })),
+        photos.map((p) => ({
+          id: p.id,
+          sectionNodeId: p.sectionNodeId,
+          url: p.fileRef,
+          uploadedAt: p.uploadedAt,
+          note: photoNotes[p.id] ?? null,
+          condition: p.condition ?? null,
+        })),
+      );
+      await downloadInspectionReportPdf(
+        {
+          propertyName: inspectionPropertyName || "Unknown",
+          dueDate: dueDate ? String(dueDate) : null,
+          inspectorName: inspection?.inspector?.name || null,
+          completedAt: inspectionCompletedAt,
+        },
+        groups,
+      );
     } catch (error) {
       console.error("Error generating PDF:", error);
-      alert("Failed to generate PDF. Please try again.");
+      toast.error("Failed to generate PDF. Please try again.");
     } finally {
-      document.body.removeChild(element);
+      setIsExporting(false);
     }
   };
 
@@ -1362,12 +1236,22 @@ export default function InspectionDetail(props: InspectionDetailProps = {}) {
 
         {/* Header Controls */}
         <div className="flex items-center gap-3">
+          {inspectionId && canShareReport && (
+            <button
+              onClick={() => setIsShareModalOpen(true)}
+              className="px-4 py-2 border border-gray-300 rounded-lg text-sm font-medium text-gray-700 hover:bg-gray-50 bg-white transition-colors flex items-center gap-2"
+            >
+              <Link2 size={16} className="text-gray-500" />
+              Share link
+            </button>
+          )}
           <button
             onClick={handleExportInspection}
+            disabled={isExporting}
             className="px-4 py-2 border border-gray-300 rounded-lg text-sm font-medium text-gray-700 hover:bg-gray-50 bg-white transition-colors flex items-center gap-2"
           >
             <DownloadIcon width={16} height={16} className="text-gray-500" />
-            Export
+            {isExporting ? "Exporting…" : "Export"}
           </button>
           {checklistId && (
             <BlueButton
@@ -1813,6 +1697,14 @@ export default function InspectionDetail(props: InspectionDetailProps = {}) {
           onNoteChange={(note) => handleUpdatePhotoNote(selectedPhotoForModal.id, note)}
           nodePath={selectedPhotoForModal.sectionNodeId ? getNodePath(selectedPhotoForModal.sectionNodeId) : "Unknown Item"}
           onSave={handleSavePhoto}
+        />
+      )}
+
+      {inspectionId && canShareReport && (
+        <ShareInspectionReportModal
+          open={isShareModalOpen}
+          onOpenChange={setIsShareModalOpen}
+          inspectionId={inspectionId}
         />
       )}
     </>

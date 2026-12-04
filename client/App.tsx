@@ -33,6 +33,7 @@ import RecurringTasks from "./pages/RecurringTasks";
 import Vendors from "./pages/Vendors";
 import VendorDetail from "./pages/VendorDetail";
 import NotFound from "./pages/NotFound";
+import SharedInspectionReport from "./pages/SharedInspectionReport";
 import ShellLayout from "./layout/ShellLayout";
 import { TabContext, useTabContext } from "./hooks/useTabContext";
 import type { TabMetadata } from "./hooks/useTabContext";
@@ -353,6 +354,8 @@ export default function App() {
                 <Route path="/welcome" element={<Welcome />} />
                 <Route path="/privacy-policy" element={<PrivacyPolicy />} />
                 <Route path="/terms-of-service" element={<TermsOfService />} />
+                {/* Read-only inspection report opened from a share link (token is the credential) */}
+                <Route path="/shared/inspection/:token" element={<SharedInspectionReport />} />
 
                 {/* ---------- MAIN APP (ShellLayout) ---------- */}
                 <Route

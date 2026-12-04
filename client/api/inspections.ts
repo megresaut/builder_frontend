@@ -1,4 +1,4 @@
-import { fetchJSON, authFetch } from "./fetchJSON";
+import { fetchJSON, authFetch, API_BASE } from "./fetchJSON";
 import type { ChecklistSectionTemplate } from "@/data/inspections";
 
 // Backend models
@@ -340,4 +340,79 @@ export async function updateInspectionPhoto(
     method: "PATCH",
     body: JSON.stringify(updates),
   });
+}
+
+// ─── Share links ─────────────────────────────────────────────────────────────
+// A share link exposes one inspection's report read-only, without login, until
+// it expires or is revoked. Used instead of emailing large PDFs.
+
+export interface InspectionShareLink {
+  id: number;
+  inspection_id: number;
+  token: string;
+  created_by_user_id: number | null;
+  created_by_name?: string | null;
+  created_at: string;
+  expires_at: string;
+  last_viewed_at?: string | null;
+  view_count: number;
+}
+
+export function inspectionShareUrl(token: string): string {
+  return `${window.location.origin}/shared/inspection/${encodeURIComponent(token)}`;
+}
+
+export async function listInspectionShareLinks(inspectionId: number): Promise<InspectionShareLink[]> {
+  return fetchJSON(`/inspections/${inspectionId}/share-links`);
+}
+
+export async function createInspectionShareLink(
+  inspectionId: number,
+  expiresInDays: number,
+): Promise<InspectionShareLink> {
+  return fetchJSON(`/inspections/${inspectionId}/share-links`, {
+    method: "POST",
+    body: JSON.stringify({ expires_in_days: expiresInDays }),
+  });
+}
+
+export async function revokeInspectionShareLink(inspectionId: number, linkId: number): Promise<void> {
+  await fetchJSON(`/inspections/${inspectionId}/share-links/${linkId}`, { method: "DELETE" });
+}
+
+export interface PublicInspectionReport {
+  inspection_id: number;
+  status: string;
+  due_date: string | null;
+  completed_at: string | null;
+  property_name: string | null;
+  property_address: string | null;
+  location_name: string | null;
+  inspector_name: string | null;
+  checklist_name: string | null;
+  checklist_json: unknown;
+  photos: {
+    id: number;
+    section_id: string;
+    storage_path: string;
+    comment: string | null;
+    condition: string | null;
+    created_at: string;
+  }[];
+  expires_at: string;
+}
+
+export class ShareLinkUnavailableError extends Error {}
+
+/** Public (no auth) — deliberately plain fetch so a 401/404 never triggers the login redirect. */
+export async function getPublicInspectionReport(token: string): Promise<PublicInspectionReport> {
+  const res = await fetch(`${API_BASE}/public/inspection-reports/${encodeURIComponent(token)}`);
+  if (res.status === 404) throw new ShareLinkUnavailableError("This link is invalid or has expired.");
+  if (!res.ok) throw new Error(`Could not load report (${res.status})`);
+  return res.json();
+}
+
+/** Public URL for an inspection photo's storage_path (encodes each segment). */
+export function inspectionPhotoUrl(storagePath: string): string {
+  return `${API_BASE}/uploads/${storagePath.split("/").map(encodeURIComponent).join("/")}`;
 }
